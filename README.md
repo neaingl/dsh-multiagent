@@ -1,78 +1,107 @@
-# dsh-multiagent — 多智能体协作工作台
+<div align="center">
 
-在输入框开启多智能体模式，自定义 agent 与协作拓扑（流水线 / 并行 / 层级编排 / 辩论 / 自定义），以**真实子代理**（`ctx.subagents` 的 `spawn` provider）编排，并在中心区以多窗口可视化协作；每窗口可独立调字号；支持用对话创建/管理 agent。
+# 🧩 dsh-multiagent
 
-按 DeepSeek Harness 单仓规范拆分：**宿主包 + 客户端包**（对齐官方 `dsh-message-feedback` / `dsh-client-ui-message-feedback` 的拆法）。
+**多智能体协作工作台** · DeepSeek Harness 标准插件
 
-## 目录结构
+在输入框一键开启多智能体模式，自定义 Agent 与协作拓扑，以**真实子代理**编排任务，在中心区以多窗口可视化协作。
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178c6)]()
+[![React](https://img.shields.io/badge/React-18-61dafb)]()
+[![DSH](https://img.shields.io/badge/DeepSeek%20Harness-plugin-6366f1)]()
+
+</div>
+
+---
+
+## ✨ 特性
+
+- **输入框一键开启** —— 会话输入框左侧的「◈ 多智能体」开关，开/关即用
+- **自定义 Agent** —— 名称、识别色、角色与职责（system prompt）、模型、最大输出 token、工具范围（全部 / 只读 / 无）
+- **5 种协作拓扑** —— 流水线 · 并行 · 层级编排 · 多智能体辩论 · 自定义阶段
+- **真实子代理编排** —— 每个 Agent 是独立上下文、可调用工具的真正子代理（`spawn` provider），能真正写代码/文件
+- **多窗口可视化** —— 中心区按网格展示每个 Agent 的窗口，实时状态（待命/运行中/完成/失败）与产出
+- **每窗口独立调字号** —— 每个 Agent 窗口 `A− / A+` 独立缩放（10–22px）
+- **对话创建 Agent** —— 在对话里说「创建一个 XX Agent」，模型自动调用工具
+- **配置持久化** —— 团队配置写入 `settings`，刷新/重启不丢
+
+## 🧭 协作拓扑
+
+| 拓扑 | 说明 | 流转 |
+|---|---|---|
+| `pipeline` 流水线 | 上一个 Agent 的输出作为下一个的输入 | `A → B → C` |
+| `parallel` 并行 | 拆解后并行派发，最后汇总 | `A、B、C ⇉ 汇总` |
+| `orchestrator` 层级编排 | 编排者拆任务 → worker 执行 → 编排者汇总 | `O → {A,B,C} → O` |
+| `debate` 辩论 | 多轮讨论，裁判收敛结论 | `A/B/C ↻ N 轮 → 裁判` |
+| `custom` 自定义 | 逐阶段并行组，自由路由 | 自定义 |
+
+## 🏗️ 架构
+
+按 DSH 单仓规范拆分为**宿主包 + 客户端包**（对齐官方 `dsh-message-feedback` / `dsh-client-ui-message-feedback`）。
 
 ```
-dsh-multiagent/
-├── packages/
-│   ├── multiagent/workbench/          # 宿主包：工具 + 编排引擎 + @Remote 服务
-│   │   ├── package.json / tsconfig.json
-│   │   └── src/{index.ts, invariant.ts}
-│   └── client/ui-multiagent/          # 客户端包：面板 UI + 槽位 + Remote 挂载
-│       ├── package.json / tsconfig.json
-│       └── src/client.tsx
-├── cordis.patch.yml                   # 预设补丁（会话组合要加载的两个包）
-├── LICENSE
-└── README.md
+packages/
+├── multiagent/workbench/          # 宿主包：工具 + 编排引擎 + @Remote 服务
+│   └── src/{index.ts, invariant.ts}
+└── client/ui-multiagent/          # 客户端包：面板 UI + 槽位 + Remote 挂载
+    └── src/client.tsx
 ```
-
-## 一、放入单仓并构建（一次到位）
-
-前置：Node ≥18、pnpm、git，已 `git clone https://github.com/deepseek-ai/deepseek-harness.git`。
-
-### 1. 复制两个包进单仓
-
-- 把 `packages/multiagent/workbench` → `deepseek-harness/packages/multiagent/workbench`
-- 把 `packages/client/ui-multiagent` → `deepseek-harness/packages/client/ui-multiagent`
-
-### 2. 在根 tsconfig 注册引用（各一条）
-
-- 宿主包：在根 `tsconfig.host.json` 的 `references` 里加 `{ "path": "./packages/multiagent/workbench" }`
-- 客户端包：在根 `tsconfig.client.json` 的 `references` 里加 `{ "path": "./packages/client/ui-multiagent" }`
-
-### 3. 构建（官方命令，来自 docs/cookbook/adding-a-package.md）
-
-```bash
-cd deepseek-harness
-pnpm install            # 注册 workspace
-pnpm run constraints && pnpm run typecheck && pnpm run lint
-pnpm run build && pnpm run hygiene
-```
-
-> 客户端包还会走共享 tsdown 预设 `packages/client/tsdown.client.ts`（单仓内已有）；宿主包的 `@Remote` 注解由单仓的 typert 生成器产出 `lib/typert.host.js` / `lib/typert.remote-client.js`。
-
-### 4. 装成预设并运行
-
-```bash
-# 从单仓源码运行 dsh（docs/user/develop/basic/publish.md 的 run-from-source 方式）
-pnpm dsh --profile demo --dump-config   # 应看到本包层
-pnpm dsh --profile demo
-```
-
-预设补丁见本仓库 `cordis.patch.yml`（两条 `- insert:` 行）；客户端半由 `package.json` 的 `dsh.client` 自动扫描。
-
-### 5. 验证
-
-- 挂载校验：`agentPresets.standingKeyFor("<preset-id>")` 返回正常。
-- 开新会话：输入框出现「◈ 多智能体」开关；工具列表出现 `multiagent_create_agent` 等 4 个工具。
-
-## 二、关键机制
 
 | 能力 | 机制 |
 |---|---|
 | 工具 | `defineTool` + `ctx.tools.register` |
-| 子代理 | `ctx.subagents.start('spawn', ...)`（原生 AbortController） |
-| 客户端↔宿主 RPC | 宿主 `TypertRemoteService` + `@Remote` → typert 生成 → 客户端 `ctx.remote.$mount` |
+| 子代理 | `ctx.subagents.start('spawn', …)` |
+| 客户端 ↔ 宿主 RPC | `TypertRemoteService` + `@Remote` → typert 生成 → 客户端 `ctx.remote.$mount` |
 | 客户端插件 | `package.json` 的 `dsh.client` |
 | 持久化 | `ctx.settings`（schemastery schema） |
 
-## 三、配置项
+## 🚀 安装（进单仓，含面板）
 
-- **Agent 字段**：名称/识别色、角色与职责、模型、最大输出 token、工具范围（全部 / 只读 / 无）。
-- **拓扑**：`pipeline`、`parallel`、`orchestrator`、`debate`、`custom`。
+> 前置：Node ≥18、pnpm、git
 
-> 说明：`tsconfig.json` 与 `package.json` 已按官方 invariants 写好（private、version 对齐、cordis 双声明、schemastery 进 dependencies、files 精确列表）。若单仓 `pnpm run constraints` 报出与模板差异，直接对照 `packages/core/tools`（宿主模板）和 `packages/client/ui-theme`（客户端模板）微调即可——这两份是官方给的参照。
+```bash
+# 1) 克隆单仓
+git clone https://github.com/deepseek-ai/deepseek-harness.git
+cd deepseek-harness
+
+# 2) 复制两个包进去
+#    packages/multiagent/workbench → deepseek-harness/packages/multiagent/workbench
+#    packages/client/ui-multiagent → deepseek-harness/packages/client/ui-multiagent
+
+# 3) 根 tsconfig 注册引用
+#    tsconfig.host.json   的 references 加 { "path": "./packages/multiagent/workbench" }
+#    tsconfig.client.json 的 references 加 { "path": "./packages/client/ui-multiagent" }
+
+# 4) 构建
+pnpm install
+pnpm run constraints && pnpm run typecheck && pnpm run lint
+pnpm run build && pnpm run hygiene
+
+# 5) 从源码运行
+pnpm dsh --profile demo --dump-config
+pnpm dsh --profile demo
+```
+
+预设补丁见 [`cordis.patch.yml`](./cordis.patch.yml)。
+
+## 📁 目录结构
+
+```
+dsh-multiagent/
+├── packages/
+│   ├── multiagent/workbench/      # 宿主包
+│   └── client/ui-multiagent/      # 客户端包
+├── cordis.patch.yml               # 预设补丁
+├── LICENSE                        # MIT
+└── README.md
+```
+
+## ⚙️ 配置项
+
+- **Agent 字段**：名称/识别色、角色与职责、模型、最大输出 token、工具范围
+- **拓扑**：`pipeline` / `parallel` / `orchestrator` / `debate` / `custom`
+
+## 📄 License
+
+[MIT](./LICENSE)
