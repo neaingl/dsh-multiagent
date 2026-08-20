@@ -1,0 +1,7 @@
+# 预设补丁：把两个包加进一个会话组合
+# 宿主包（工具 + 编排 + @Remote）走 cordis 行；客户端包由 dsh.client 自动扫描，无需行。
+- insert:
+    - id: tool-multiagent
+      name: '@deepseek-ai/dsh-multiagent'
+    - id: client-ui-multiagent
+      name: '@deepseek-ai/dsh-client-ui-multiagent'
