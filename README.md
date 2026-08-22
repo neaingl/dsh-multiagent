@@ -16,9 +16,7 @@
 
 ---
 
-## 🚀 安装（npm，已发布）
-
-两个包已发布到 npm：`@loed175/dsh-multiagent`（宿主）与 `@loed175/dsh-client-ui-multiagent`（面板）。
+## 🚀 安装
 
 ```bash
 # 1) 装进一个 profile
