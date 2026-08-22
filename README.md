@@ -2,18 +2,39 @@
 
 # 🧩 dsh-multiagent
 
-**多智能体协作工作台** · DeepSeek Harness 标准插件
+**多智能体协作工作台** · DeepSeek Harness 插件
 
 在输入框一键开启多智能体模式，自定义 Agent 与协作拓扑，以**真实子代理**编排任务，在中心区以多窗口可视化协作。
 
+[![npm](https://img.shields.io/npm/v/@loed175/dsh-multiagent?label=dsh-multiagent)](https://www.npmjs.com/package/@loed175/dsh-multiagent)
+[![npm](https://img.shields.io/npm/v/@loed175/dsh-client-ui-multiagent?label=dsh-client-ui-multiagent)](https://www.npmjs.com/package/@loed175/dsh-client-ui-multiagent)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.x-3178c6)]()
 [![React](https://img.shields.io/badge/React-18-61dafb)]()
-[![DSH](https://img.shields.io/badge/DeepSeek%20Harness-plugin-6366f1)]()
 
 </div>
 
 ---
+
+## 🚀 安装（npm，已发布）
+
+两个包已发布到 npm：`@loed175/dsh-multiagent`（宿主）与 `@loed175/dsh-client-ui-multiagent`（面板）。
+
+```bash
+# 1) 装进一个 profile
+dsh plugin --profile web add @loed175/dsh-multiagent @loed175/dsh-client-ui-multiagent
+
+# 2) 在该 profile 的 cordis.patch.yml 加两行（这两个不是 dsh.bundle，add 只装依赖不自动加层）
+#   - id: multiagent
+#     name: '@loed175/dsh-multiagent'
+#   - id: ui-multiagent
+#     name: '@loed175/dsh-client-ui-multiagent'
+
+# 3) 启动
+dsh --profile web
+```
+
+启动后新建会话，输入框左侧会出现「◈ 多智能体」开关。
 
 ## ✨ 特性
 
@@ -47,9 +68,9 @@
 ```
 packages/
 ├── multiagent/workbench/          # 宿主包：工具 + 编排引擎 + @Remote 服务
-│   └── src/{index.ts, invariant.ts}
+│   └── src/{index.ts, types.ts, invariant.ts}
 └── client/ui-multiagent/          # 客户端包：面板 UI + 编辑器 + 槽位 + Remote 挂载
-    └── src/{index.ts, client.tsx}   # index.ts = 宿主半空壳，client.tsx = 浏览器半
+    └── src/{index.ts, invariant.ts, client/index.tsx}
 ```
 
 | 能力 | 机制 |
@@ -60,14 +81,15 @@ packages/
 | 客户端插件 | `package.json` 的 `dsh.client` |
 | 持久化 | `ctx.settings`（schemastery schema） |
 
-## 🚀 安装（进单仓，含面板）
+## 🛠️ 从源码构建（贡献者）
 
-> 前置：Node ≥18、pnpm、git
+> 前置：Node ≥22.19（或 ≥24）、pnpm、git。客户端 UI 必须走 DSH 单仓的打包工具链（typert + tsdown.client 预设），无法脱离单仓独立构建。
 
 ```bash
 # 1) 克隆单仓
 git clone https://github.com/deepseek-ai/deepseek-harness.git
 cd deepseek-harness
+pnpm install
 
 # 2) 复制两个包进去
 #    packages/multiagent/workbench → deepseek-harness/packages/multiagent/workbench
@@ -77,14 +99,13 @@ cd deepseek-harness
 #    tsconfig.host.json   的 references 加 { "path": "./packages/multiagent/workbench" }
 #    tsconfig.client.json 的 references 加 { "path": "./packages/client/ui-multiagent" }
 
-# 4) 构建
+# 4) 构建（首次可能内存不足，先 set NODE_OPTIONS=--max-old-space-size=8192）
+set NODE_OPTIONS=--max-old-space-size=8192
 pnpm install
-pnpm run constraints && pnpm run typecheck && pnpm run lint
-pnpm run build && pnpm run hygiene
+pnpm run build
 
 # 5) 从源码运行
-pnpm dsh --profile demo --dump-config
-pnpm dsh --profile demo
+pnpm dsh --profile web --port 3081
 ```
 
 预设补丁见 [`cordis.patch.yml`](./cordis.patch.yml)。
@@ -109,16 +130,6 @@ dsh-multiagent/
   1. 面板编辑器（推荐）：`✎` 改 Agent、拓扑区改流程、`⇄ JSON` 整团导入导出
   2. 对话工具：`multiagent_create_agent` / `multiagent_set_topology` 等
   3. 直接编辑 `<DSH_HOME>/settings.yaml` 的 `multiagent.team:` 段（需重启，插件只在启动时读一次）
-
-## 🧷 实现约束（改代码前必读）
-
-| 约束 | 说明 |
-|---|---|
-| 工具体内不能用 `this` | `defineTool` 摘取 `options.execute` 后裸调用，`this === undefined`；用闭包 `const self = this` |
-| schemastery 没有 `.optional()` | 字段默认即可选，只有 `.required()` 必填；误用会在模块加载期直接 TypeError |
-| 嵌套对象会被物化 | 未提供的 `tools` 会变成 `{ list: [] }`，判定要看 `tools?.mode` |
-| `SubagentStartRequest` 字段只读 | `agentOptions` / `toolFilter` 必须在对象字面量里一次性构造 |
-| React hooks 顺序 | 面板组件的 `useState` 必须在 `if (!open) return null` 之前调用 |
 
 ## 📄 License
 

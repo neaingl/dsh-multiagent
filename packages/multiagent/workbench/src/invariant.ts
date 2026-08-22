@@ -1,8 +1,8 @@
 /**
- * Package-owned invariant companion for `@deepseek-ai/dsh-multiagent`.
- * @module @deepseek-ai/dsh-multiagent/invariant
+ * Package-owned invariant companion for `@loed175/dsh-multiagent`.
+ * @module @loed175/dsh-multiagent/invariant
  */
-const PACKAGE_NAME = '@deepseek-ai/dsh-multiagent'
+const PACKAGE_NAME = '@loed175/dsh-multiagent'
 
 /** Cordis companion plugin name. */
 export const name = 'multiagent-invariant'

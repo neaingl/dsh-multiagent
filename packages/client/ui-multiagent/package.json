@@ -1,5 +1,5 @@
 {
-  "name": "@deepseek-ai/dsh-client-ui-multiagent",
+  "name": "@loed175/dsh-client-ui-multiagent",
   "version": "0.1.1-rc.2",
   "description": "Multi-agent collaboration board UI: toggle + agent/topology editors + resizable-font agent windows + topology diagram",
   "type": "module",
@@ -38,7 +38,7 @@
     "@deepseek-ai/dsh-client-ui-slots": "workspace:^",
     "@deepseek-ai/dsh-client-ui-conversation": "workspace:^",
     "@deepseek-ai/dsh-client-ui-layout": "workspace:^",
-    "@deepseek-ai/dsh-multiagent": "workspace:^"
+    "@loed175/dsh-multiagent": "workspace:^"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:^",
@@ -47,7 +47,7 @@
     "@deepseek-ai/dsh-client-ui-slots": "workspace:^",
     "@deepseek-ai/dsh-client-ui-conversation": "workspace:^",
     "@deepseek-ai/dsh-client-ui-layout": "workspace:^",
-    "@deepseek-ai/dsh-multiagent": "workspace:^",
+    "@loed175/dsh-multiagent": "workspace:^",
     "@types/react": "~18.3.1",
     "react": "^18.2.0"
   }

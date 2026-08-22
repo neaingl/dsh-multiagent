@@ -1,4 +1,4 @@
-const PACKAGE_NAME = '@deepseek-ai/dsh-client-ui-multiagent'
+const PACKAGE_NAME = '@loed175/dsh-client-ui-multiagent'
 
 export const name = 'client-ui-multiagent-invariant'
 export const inject = ['invariants']

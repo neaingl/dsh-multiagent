@@ -1,6 +1,6 @@
 import { clientBundle } from '../tsdown.client.ts'
 
 export default clientBundle(
-  '@deepseek-ai/dsh-client-ui-multiagent',
+  '@loed175/dsh-client-ui-multiagent',
   ['lib/types/index.js', 'lib/types/invariant.js'],
 )

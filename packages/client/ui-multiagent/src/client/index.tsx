@@ -13,7 +13,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import * as React from 'react'
 // 宿主包的 typert 生成产物（跨包 import：@deepseek-ai/dsh-multiagent/remote）
-import multiagentRemote from '@deepseek-ai/dsh-multiagent/remote'
+import multiagentRemote from '@loed175/dsh-multiagent/remote'
 
 const PALETTE = ['#6366f1', '#10b981', '#f59e0b', '#ef4444', '#06b6d4', '#8b5cf6', '#ec4899', '#14b8a6']
 const STATUS_TEXT: Record<string, string> = { queued: '待命', running: '运行中', done: '完成', error: '失败' }
