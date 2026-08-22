@@ -5,5 +5,14 @@
     "outDir": "lib/types"
   },
   "include": ["src"],
-  "references": []
+  "references": [
+    { "path": "../runtime" },
+    { "path": "../ui-slots" },
+    { "path": "../ui-conversation" },
+    { "path": "../ui-layout" },
+    { "path": "../../api/remotes/tsconfig.client.json" },
+    { "path": "../../multiagent/workbench" },
+    { "path": "../../../vendor/cordis" },
+    { "path": "../../runtime-diagnostics/invariants" }
+  ]
 }

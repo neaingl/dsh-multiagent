@@ -15,33 +15,26 @@ import type { Agent, AgentOptions } from '@deepseek-ai/dsh-agent'
 import type { SubagentStartRequest } from '@deepseek-ai/dsh-subagent'
 import z from '@deepseek-ai/schemastery'
 
-type AgentDef = {
-  id: string; name: string; role: string; color: string
-  model?: string; maxTokens?: number
-  tools?: { mode: 'allow' | 'deny' | 'none'; list: string[] }
-}
-type Topology = {
-  type: 'pipeline' | 'parallel' | 'orchestrator' | 'debate' | 'custom'
-  order?: string[]; workers?: string[]; orchestrator?: string; merge?: string
-  participants?: string[]; rounds?: number; judge?: string; stages?: string[][]
-}
-type Team = { name: string; agents: AgentDef[]; topology: Topology }
+import type { AgentDef, RunState, Team, Topology } from './types.ts'
+export type { AgentDef, RunAgentState, RunState, Team, Topology } from './types.ts'
 
 const PALETTE = ['#6366f1', '#10b981', '#f59e0b', '#ef4444', '#06b6d4', '#8b5cf6', '#ec4899', '#14b8a6']
 
+// schemastery 没有 `.optional()`：字段默认即可选，只有 `.required()` 才强制必填。
+// 之前写成 `z.string().optional()` 会在模块加载时直接 TypeError，插件根本起不来。
 const TeamSchema = z.object({
   name: z.string().default('开发团队'),
   agents: z.array(z.object({
     id: z.string(), name: z.string(), role: z.string().default(''),
-    color: z.string().default('#6366f1'), model: z.string().optional(), maxTokens: z.number().optional(),
-    tools: z.object({ mode: z.union([z.const('allow'), z.const('deny'), z.const('none')]), list: z.array(z.string()) }).optional(),
+    color: z.string().default('#6366f1'), model: z.string(), maxTokens: z.number(),
+    tools: z.object({ mode: z.union([z.const('allow'), z.const('deny'), z.const('none')]), list: z.array(z.string()) }),
   })).default([]),
   topology: z.object({
     type: z.union([z.const('pipeline'), z.const('parallel'), z.const('orchestrator'), z.const('debate'), z.const('custom')]).default('pipeline'),
-    order: z.array(z.string()).optional(), workers: z.array(z.string()).optional(), orchestrator: z.string().optional(),
-    merge: z.string().optional(), participants: z.array(z.string()).optional(), rounds: z.number().optional(),
-    judge: z.string().optional(), stages: z.array(z.array(z.string())).optional(),
-  }).default({ type: 'pipeline' }),
+    order: z.array(z.string()), workers: z.array(z.string()), orchestrator: z.string(),
+    merge: z.string(), participants: z.array(z.string()), rounds: z.number(),
+    judge: z.string(), stages: z.array(z.array(z.string())),
+  }),
 })
 
 function defaultTeam(): Team {
@@ -96,19 +89,35 @@ class MultiagentService extends TypertRemoteService {
   }
   private resolveTopology(t: Topology): Topology {
     const ids = (list?: string[]) => (list || []).map(x => this.resolveId(x)).filter(Boolean) as string[]
+    const one = (x: string): string | undefined => this.resolveId(x)
     const out: Topology = { type: t.type }
     if (t.order) out.order = ids(t.order)
     if (t.workers) out.workers = ids(t.workers)
-    if (t.orchestrator) out.orchestrator = this.resolveId(t.orchestrator)
-    if (t.merge) out.merge = this.resolveId(t.merge)
+    if (t.orchestrator) { const id = one(t.orchestrator); if (id !== undefined) out.orchestrator = id }
+    if (t.merge) { const id = one(t.merge); if (id !== undefined) out.merge = id }
     if (t.participants) out.participants = ids(t.participants)
     if (typeof t.rounds === 'number') out.rounds = t.rounds
-    if (t.judge) out.judge = this.resolveId(t.judge)
+    if (t.judge) { const id = one(t.judge); if (id !== undefined) out.judge = id }
     if (t.stages) out.stages = t.stages.map(ids).filter(s => s.length)
     return out
   }
   private defOf(id: string) { return this.team.agents.find(a => a.id === id) }
   private nameOf(id: string) { return this.defOf(id)?.name ?? id }
+
+  /** 删除 agent 后清掉拓扑里对它的悬空引用；阶段被清空则整段移除。 */
+  private pruneTopologyRefs(removed: AgentDef) {
+    const hit = (x?: string) => x === removed.id || x === removed.name
+    const t = this.team.topology
+    const next: Topology = { ...t }
+    if (t.order) next.order = t.order.filter(x => !hit(x))
+    if (t.workers) next.workers = t.workers.filter(x => !hit(x))
+    if (t.participants) next.participants = t.participants.filter(x => !hit(x))
+    if (t.stages) next.stages = t.stages.map(s => s.filter(x => !hit(x))).filter(s => s.length > 0)
+    if (hit(t.orchestrator)) delete next.orchestrator
+    if (hit(t.merge)) delete next.merge
+    if (hit(t.judge)) delete next.judge
+    this.team.topology = next
+  }
 
   // ---- @Remote：客户端↔宿主 ----
   @Remote('getConfig')
@@ -128,7 +137,7 @@ class MultiagentService extends TypertRemoteService {
   }
 
   @Remote('getRunState')
-  async getRunState(req: { runId: string }): Promise<any> { return this.runs.get(req.runId) ?? null }
+  async getRunState(req: { runId: string }): Promise<RunState | null> { return (this.runs.get(req.runId) as RunState | undefined) ?? null }
 
   @Remote('cancelRun')
   async cancelRun(req: { runId: string }): Promise<{ ok: boolean }> {
@@ -151,17 +160,21 @@ class MultiagentService extends TypertRemoteService {
   private async runAgent(parent: Agent, def: AgentDef, input: string, runId: string, signal: AbortSignal) {
     this.setAgent(runId, def.id, { status: 'running', output: '' })
     const prompt = (def.role ? def.role + '\n\n' : '') + '【任务/输入】\n' + input + '\n\n请直接以你的角色完成任务并输出结果（不要复述任务，直接给结论/代码）。'
-    const request: SubagentStartRequest = { label: def.name, prompt: [{ type: 'text', text: prompt }], parent, signal }
     const opts: AgentOptions = {}
     if (def.model) opts.model = def.model
     if (def.maxTokens) opts.maxTokens = def.maxTokens
-    if (Object.keys(opts).length) request.agentOptions = opts
-    if (def.tools) {
-      const tf: { allow?: string[]; deny?: string[] } = {}
-      if (def.tools.mode === 'allow') tf.allow = def.tools.list
-      else if (def.tools.mode === 'deny') tf.deny = def.tools.list
-      else if (def.tools.mode === 'none') tf.allow = []
-      if (tf.allow !== undefined || tf.deny !== undefined) request.toolFilter = tf
+    const tf: { allow?: string[]; deny?: string[] } = {}
+    if (def.tools?.mode === 'allow') tf.allow = def.tools.list
+    else if (def.tools?.mode === 'deny') tf.deny = def.tools.list
+    else if (def.tools?.mode === 'none') tf.allow = []
+    // SubagentStartRequest 的字段是只读的，只能在字面量里一次性构造。
+    const request: SubagentStartRequest = {
+      label: def.name,
+      prompt: [{ type: 'text', text: prompt }],
+      parent,
+      signal,
+      ...(Object.keys(opts).length ? { agentOptions: opts } : {}),
+      ...(tf.allow !== undefined || tf.deny !== undefined ? { toolFilter: tf } : {}),
     }
     try {
       const run = await this.ctx.subagents.start('spawn', request)
@@ -226,7 +239,7 @@ class MultiagentService extends TypertRemoteService {
   private async runOrchestrator(parent: Agent, topo: Topology, task: string, runId: string, signal: AbortSignal) {
     const orch = this.defOf(topo.orchestrator!)
     const workers = topo.workers?.length ? topo.workers : this.team.agents.filter(a => a.id !== topo.orchestrator).map(a => a.id)
-    if (!orch) return this.runParallel(parent, { type: 'parallel', workers, merge: topo.orchestrator }, task, runId, signal)
+    if (!orch) return this.runParallel(parent, { type: 'parallel', workers, ...(topo.orchestrator !== undefined ? { merge: topo.orchestrator } : {}) }, task, runId, signal)
     const planPrompt = '你是编排者。团队 worker：' + workers.map(id => this.nameOf(id)).join('、') + '。\n请把下面的任务拆解成每个 worker 的分工说明（逐条列出"worker名：职责"），并说明最终如何汇总。\n\n任务：' + task
     const plan = await this.runAgent(parent, orch, planPrompt, runId, signal)
     if (signal.aborted) return '已取消'
@@ -252,7 +265,9 @@ class MultiagentService extends TypertRemoteService {
         const input = '这是第 ' + (r + 1) + '/' + rounds + ' 轮讨论。\n\n' + transcript + '\n请从你的角色立场发表或完善观点（直接陈述，可回应他人）。'
         return this.runAgent(parent, def, input, runId, signal)
       }))
-      for (let i = 0; i < participants.length; i++) transcript += '\n【' + this.nameOf(participants[i]) + ' 第' + (r + 1) + '轮】\n' + (results[i]?.text ?? '') + '\n'
+      participants.forEach((id, i) => {
+        transcript += '\n【' + this.nameOf(id) + ' 第' + (r + 1) + '轮】\n' + (results[i]?.text ?? '') + '\n'
+      })
     }
     if (topo.judge) { const j = this.defOf(topo.judge); if (j && !signal.aborted) return (await this.runAgent(parent, j, '请作为裁判综合以下讨论，给出最终结论。\n\n' + transcript, runId, signal)).text }
     return transcript
@@ -276,6 +291,10 @@ class MultiagentService extends TypertRemoteService {
 
   // ---- 工具 ----
   registerTools(ctx: Context) {
+    // `defineTool` 摘取 options.execute 后以裸函数调用（this === undefined），
+    // 所以工具体内不能用 `this`，必须闭包捕获服务实例。
+    const self = this
+
     ctx.tools.register(defineTool({
       name: 'multiagent_create_agent',
       description: '在 multi-agent 团队中创建或更新一个 agent。当用户用自然语言描述所需角色（如"创建一个后端工程师，负责 API 实现"）时调用。',
@@ -289,18 +308,22 @@ class MultiagentService extends TypertRemoteService {
       },
       output: { schema: { type: 'string' }, render: (_a: any, v: any) => [{ type: 'text', text: String(v) }] },
       async execute(args: any) {
-        const existing = this.team.agents.find(a => a.name === args.name || a.id === args.name)
+        const existing = self.team.agents.find(a => a.name === args.name || a.id === args.name)
         const agent: AgentDef = {
           id: existing?.id ?? ('a' + Date.now().toString(36)),
           name: String(args.name || '').trim(),
           role: String(args.role || ''),
-          color: args.color || existing?.color || PALETTE[this.team.agents.length % PALETTE.length],
+          color: args.color || existing?.color || PALETTE[self.team.agents.length % PALETTE.length],
         }
+        // 更新时未显式给出的字段沿用原值，避免改 role 顺手清掉模型/工具设置。
         if (args.model) agent.model = args.model
+        else if (existing?.model) agent.model = existing.model
         if (typeof args.maxTokens === 'number' && args.maxTokens > 0) agent.maxTokens = args.maxTokens
-        if (args.tools?.mode && args.tools.mode !== 'all') agent.tools = args.tools
-        this.team.agents = existing ? this.team.agents.map(a => (a.id === existing.id ? agent : a)) : [...this.team.agents, agent]
-        await this.save()
+        else if (existing?.maxTokens) agent.maxTokens = existing.maxTokens
+        if (args.tools?.mode) { if (args.tools.mode !== 'all') agent.tools = args.tools }
+        else if (existing?.tools) agent.tools = existing.tools
+        self.team.agents = existing ? self.team.agents.map(a => (a.id === existing.id ? agent : a)) : [...self.team.agents, agent]
+        await self.save()
         return `已${existing ? '更新' : '创建'} agent「${agent.name}」`
       },
     }))
@@ -311,8 +334,25 @@ class MultiagentService extends TypertRemoteService {
       parameters: {},
       output: { schema: { type: 'string' }, render: (_a: any, v: any) => [{ type: 'text', text: String(v) }] },
       async execute() {
-        const lines = this.team.agents.map(a => `- ${a.name}（${(a.role || '').slice(0, 40)}…）`).join('\n')
-        return `团队「${this.team.name}」\n协作方式：${this.team.topology.type}\nAgents：\n${lines}`
+        const lines = self.team.agents.map(a => {
+          const bits = [a.id]
+          if (a.model) bits.push(a.model)
+          if (a.maxTokens) bits.push(a.maxTokens + 'tok')
+          bits.push(a.tools ? '工具:' + a.tools.mode : '工具:全部')
+          return `- ${a.name}（${bits.join(' / ')}）：${(a.role || '').replace(/\s+/g, ' ').slice(0, 60)}…`
+        }).join('\n')
+        const t = self.team.topology
+        const nm = (x?: string) => (x ? self.nameOf(self.resolveId(x) ?? x) : '（无）')
+        const detail: string[] = []
+        if (t.order?.length) detail.push('顺序：' + t.order.map(nm).join(' → '))
+        if (t.stages?.length) detail.push('阶段：' + t.stages.map((s, i) => `S${i + 1}[${s.map(nm).join('、')}]`).join(' → '))
+        if (t.workers?.length) detail.push('workers：' + t.workers.map(nm).join('、'))
+        if (t.orchestrator) detail.push('编排者：' + nm(t.orchestrator))
+        if (t.participants?.length) detail.push('参与者：' + t.participants.map(nm).join('、'))
+        if (typeof t.rounds === 'number') detail.push('轮数：' + t.rounds)
+        if (t.judge) detail.push('裁判：' + nm(t.judge))
+        if (t.merge) detail.push('汇总：' + nm(t.merge))
+        return `团队「${self.team.name}」\n协作方式：${t.type}${detail.length ? '\n' + detail.join('\n') : ''}\nAgents（${self.team.agents.length}）：\n${lines}`
       },
     }))
 
@@ -322,10 +362,12 @@ class MultiagentService extends TypertRemoteService {
       parameters: { name: { type: 'string', required: true, description: '要移除的 agent 名称或 id。' } },
       output: { schema: { type: 'string' }, render: (_a: any, v: any) => [{ type: 'text', text: String(v) }] },
       async execute(args: any) {
-        const before = this.team.agents.length
-        this.team.agents = this.team.agents.filter(a => a.name !== args.name && a.id !== args.name)
-        await this.save()
-        return before === this.team.agents.length ? `未找到 agent「${args.name}」` : `已移除「${args.name}」`
+        const target = self.team.agents.find(a => a.name === args.name || a.id === args.name)
+        if (!target) return `未找到 agent「${args.name}」`
+        self.team.agents = self.team.agents.filter(a => a.id !== target.id)
+        self.pruneTopologyRefs(target)
+        await self.save()
+        return `已移除「${target.name}」（拓扑中对它的引用已同步清理）`
       },
     }))
 
@@ -349,9 +391,15 @@ class MultiagentService extends TypertRemoteService {
         for (const k of ['order', 'workers', 'orchestrator', 'merge', 'participants', 'rounds', 'judge', 'stages']) {
           if (args[k] !== undefined) (topo as any)[k] = args[k]
         }
-        this.team.topology = topo
-        await this.save()
-        return `已设置协作方式：${topo.type}`
+        // 名称/id 拼错时运行期会被静默跳过，这里提前报出来。
+        const unknown: string[] = []
+        const chk = (x?: string) => { if (x && !self.resolveId(x)) unknown.push(x) }
+        for (const x of [...(topo.order ?? []), ...(topo.workers ?? []), ...(topo.participants ?? []), ...(topo.stages ?? []).flat()]) chk(x)
+        chk(topo.orchestrator); chk(topo.merge); chk(topo.judge)
+        self.team.topology = topo
+        await self.save()
+        const warn = unknown.length ? `\n⚠ 未匹配到 agent，运行时会被跳过：${[...new Set(unknown)].join('、')}` : ''
+        return `已设置协作方式：${topo.type}${warn}`
       },
     }))
   }

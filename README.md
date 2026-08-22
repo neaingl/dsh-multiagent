@@ -19,6 +19,7 @@
 
 - **输入框一键开启** —— 会话输入框左侧的「◈ 多智能体」开关，开/关即用
 - **自定义 Agent** —— 名称、识别色、角色与职责（system prompt）、模型、最大输出 token、工具范围（全部 / 只读 / 无）
+- **面板内置编辑器** —— Agent 全字段可视编辑（含 role prompt 长文本框）、拓扑按类型给出对应字段、`custom` 阶段可增删排序、整团队 `⇄ JSON` 导入导出
 - **5 种协作拓扑** —— 流水线 · 并行 · 层级编排 · 多智能体辩论 · 自定义阶段
 - **真实子代理编排** —— 每个 Agent 是独立上下文、可调用工具的真正子代理（`spawn` provider），能真正写代码/文件
 - **多窗口可视化** —— 中心区按网格展示每个 Agent 的窗口，实时状态（待命/运行中/完成/失败）与产出
@@ -34,7 +35,10 @@
 | `parallel` 并行 | 拆解后并行派发，最后汇总 | `A、B、C ⇉ 汇总` |
 | `orchestrator` 层级编排 | 编排者拆任务 → worker 执行 → 编排者汇总 | `O → {A,B,C} → O` |
 | `debate` 辩论 | 多轮讨论，裁判收敛结论 | `A/B/C ↻ N 轮 → 裁判` |
-| `custom` 自定义 | 逐阶段并行组，自由路由 | 自定义 |
+| `custom` 自定义 | 逐阶段串行推进，阶段内并行 | `S1 → S2 → … → 可选汇总` |
+
+> `custom` / `pipeline` 的重要语义：下一环只收到**上一环的输出**，原始任务不会自动透传。
+> 需要长链路时，请在每个 Agent 的 role 里要求它「原文承接上游上下文」。
 
 ## 🏗️ 架构
 
@@ -44,8 +48,8 @@
 packages/
 ├── multiagent/workbench/          # 宿主包：工具 + 编排引擎 + @Remote 服务
 │   └── src/{index.ts, invariant.ts}
-└── client/ui-multiagent/          # 客户端包：面板 UI + 槽位 + Remote 挂载
-    └── src/client.tsx
+└── client/ui-multiagent/          # 客户端包：面板 UI + 编辑器 + 槽位 + Remote 挂载
+    └── src/{index.ts, client.tsx}   # index.ts = 宿主半空壳，client.tsx = 浏览器半
 ```
 
 | 能力 | 机制 |
@@ -101,6 +105,20 @@ dsh-multiagent/
 
 - **Agent 字段**：名称/识别色、角色与职责、模型、最大输出 token、工具范围
 - **拓扑**：`pipeline` / `parallel` / `orchestrator` / `debate` / `custom`
+- **配置入口**（三种，等价写入 `settings` 的 `multiagent.team`）：
+  1. 面板编辑器（推荐）：`✎` 改 Agent、拓扑区改流程、`⇄ JSON` 整团导入导出
+  2. 对话工具：`multiagent_create_agent` / `multiagent_set_topology` 等
+  3. 直接编辑 `<DSH_HOME>/settings.yaml` 的 `multiagent.team:` 段（需重启，插件只在启动时读一次）
+
+## 🧷 实现约束（改代码前必读）
+
+| 约束 | 说明 |
+|---|---|
+| 工具体内不能用 `this` | `defineTool` 摘取 `options.execute` 后裸调用，`this === undefined`；用闭包 `const self = this` |
+| schemastery 没有 `.optional()` | 字段默认即可选，只有 `.required()` 必填；误用会在模块加载期直接 TypeError |
+| 嵌套对象会被物化 | 未提供的 `tools` 会变成 `{ list: [] }`，判定要看 `tools?.mode` |
+| `SubagentStartRequest` 字段只读 | `agentOptions` / `toolFilter` 必须在对象字面量里一次性构造 |
+| React hooks 顺序 | 面板组件的 `useState` 必须在 `if (!open) return null` 之前调用 |
 
 ## 📄 License
 

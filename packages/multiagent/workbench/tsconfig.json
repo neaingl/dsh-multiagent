@@ -5,5 +5,14 @@
     "outDir": "lib/types"
   },
   "include": ["src"],
-  "references": []
+  "references": [
+    { "path": "../../subagent/subagent" },
+    { "path": "../../core/agent" },
+    { "path": "../../core/tools" },
+    { "path": "../../settings/settings" },
+    { "path": "../../typert/protocol" },
+    { "path": "../../../vendor/cordis" },
+    { "path": "../../../vendor/schemastery" },
+    { "path": "../../runtime-diagnostics/invariants" }
+  ]
 }
